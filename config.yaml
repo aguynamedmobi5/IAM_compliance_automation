@@ -1,0 +1,60 @@
+# ============================================================
+# IAM Compliance Automation - Configuration
+# ============================================================
+
+aws:
+  region: "af-south-1"
+
+s3:
+  bucket: "etv-iam-compliance-state"
+  state_key: "iam-compliance/state.json"
+
+ses:
+  sender_email: "official.mobashshiriqbal@gmail.com"
+  # MSP team — CC'd on individual user warnings, TO on weekly summary
+  admin_recipients:
+    - "mobashshiriqbal.8@gmail.com"
+
+# --- Compliance Thresholds (days) ---
+thresholds:
+  user_last_login_days: 75
+  password_changed_days: 75
+  access_key_1_last_rotated_days: 75
+  access_key_2_last_used_days: 15
+
+# --- 5-Stage Escalation Timeline (days after first notification) ---
+# Spread across 14 days (Mon to Mon):
+#   Day 0  → Stage 1: First notification
+#   Day 3  → Stage 2: Follow-up reminder (just a nudge)
+#   Day 7  → Stage 3: New keys created + CSV attached (old keys NOT touched)
+#   Day 10 → Stage 4: Warning — old key will be disabled in N days
+#   Day 14 → Stage 5: Old key DISABLED (not deleted), notification sent
+escalation:
+  stage_2_followup_days: 3       # Reminder nudge
+  stage_3_new_keys_days: 7       # Create new keys, send CSV
+  stage_4_warning_days: 10       # Warning: old key will be disabled soon
+  stage_5_disable_days: 14       # Disable old key (NEVER delete)
+
+# --- IAM Users to Exclude ---
+excluded_users:
+  - "root"
+
+# --- IAM Tag Key for User Email ---
+tags:
+  email_tag_key: "Email"
+
+# --- Feature Flags ---
+features:
+  send_individual_emails: true
+  send_summary_report: true
+  check_mfa: true
+  check_inline_policies: true
+
+# --- Reporting Schedule ---
+reporting:
+  # Weekly summary sent only on this day
+  summary_day: "monday"
+
+# --- Logging ---
+logging:
+  level: "INFO"

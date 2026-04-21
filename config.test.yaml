@@ -1,0 +1,151 @@
+# ============================================================
+# IAM Compliance Automation - TEST CONFIGURATION
+# ============================================================
+# Compressed timeline for testing all 5 stages quickly.
+#
+# HOW TO TEST:
+# ============================================================
+#
+# Prerequisites:
+#   - At least one IAM user with an access key older than 1 day
+#   - That user tagged with Email pointing to your test inbox
+#   - SES verified for sender + recipient
+#
+# Timeline (run the pipeline once per step):
+#
+# ┌──────────────┬────────────────────────────────────┬──────────────────────────┐
+# │ Run          │ What Happens                       │ What to Verify           │
+# ├──────────────┼────────────────────────────────────┼──────────────────────────┤
+# │ Run 1        │ Stage 1: First notification        │ User gets email (CC MSP) │
+# │              │                                    │ Only relevant remediation │
+# │              │                                    │ steps shown              │
+# │              │                                    │ State saved to S3        │
+# ├──────────────┼────────────────────────────────────┼──────────────────────────┤
+# │ (wait 2 min) │                                    │                          │
+# │ Run 2        │ Stage 2: Reminder nudge            │ Reminder email (CC MSP)  │
+# │              │                                    │ No keys created          │
+# ├──────────────┼────────────────────────────────────┼──────────────────────────┤
+# │ (wait 2 min) │                                    │                          │
+# │ Run 3        │ Stage 3: New keys created          │ 2 emails:                │
+# │              │                                    │  1. CSV to user ONLY     │
+# │              │                                    │  2. Tracking (CC MSP)    │
+# │              │                                    │ CSV backup in S3         │
+# │              │                                    │ Old key still ACTIVE     │
+# ├──────────────┼────────────────────────────────────┼──────────────────────────┤
+# │ (wait 2 min) │                                    │                          │
+# │ Run 4        │ Stage 4: Warning                   │ Warning email (CC MSP)   │
+# │              │                                    │ Shows old key ID         │
+# │              │                                    │ Says "disabled in N min" │
+# ├──────────────┼────────────────────────────────────┼──────────────────────────┤
+# │ (wait 1 min) │                                    │                          │
+# │ Run 5        │ Daily Countdown                    │ Countdown email (CC MSP) │
+# │              │                                    │ "X day(s) remaining"     │
+# ├──────────────┼────────────────────────────────────┼──────────────────────────┤
+# │ (wait 2 min) │                                    │                          │
+# │ Run 6        │ Stage 5: Enforcement               │ Key DISABLED (not del)   │
+# │              │                                    │ Notification (CC MSP)    │
+# │              │                                    │ Check IAM: key Inactive  │
+# ├──────────────┼────────────────────────────────────┼──────────────────────────┤
+# │ Run 7        │ No action (already disabled)       │ Log shows "waiting"      │
+# │              │                                    │ No duplicate emails      │
+# └──────────────┴────────────────────────────────────┴──────────────────────────┘
+#
+# After testing:
+#   1. Delete the S3 state: aws s3 rm s3://BUCKET/iam-compliance/state.json
+#   2. Re-enable the disabled key if needed:
+#      aws iam update-access-key --user-name USER --access-key-id KEYID --status Active
+#   3. Switch back to config.yaml (production config)
+#
+# TO TEST MFA:
+#   - Create a user with console access but no MFA
+#   - Run 1: Gets MFA notification email
+#   - Run 2 (after 2 min): Gets MFA reminder
+#   - Run 3 (after 2 min): Escalated to manual (check logs)
+#
+# TO TEST INACTIVE USER:
+#   - Use a user who hasn't logged in (set threshold to 1 day)
+#   - Run 1: Gets "login required" email
+#   - Run 2: Gets reminder
+#   - Run 3: Escalated to manual
+#
+# TO TEST MAX KEYS (2 keys already):
+#   - Create 2 access keys for a user before testing
+#   - At Stage 3, automation skips key creation
+#   - Sends "Cannot Auto-Generate" warning instead
+#
+# TO TEST WEEKLY SUMMARY:
+#   - Set summary_day to today's day name
+#   - Run the pipeline — summary email should arrive
+#   - Change to a different day — summary should be skipped
+#
+# ============================================================
+
+aws:
+  region: "af-south-1"
+
+s3:
+  bucket: "etv-iam-compliance-state"
+  state_key: "iam-compliance/state.json"
+
+ses:
+  sender_email: "official.mobashshiriqbal@gmail.com"
+  admin_recipients:
+    - "mobashshiriqbal.8@gmail.com"
+
+# ── TEST THRESHOLDS: Set to 1 day so violations trigger immediately ──
+thresholds:
+  user_last_login_days: 1
+  password_changed_days: 1
+  access_key_1_last_rotated_days: 1
+  access_key_2_last_used_days: 1
+
+# ── TEST ESCALATION: Compressed to minutes ──
+# Each "day" = 2 minutes for testing (the code counts in days,
+# so we use 0 to make stages trigger on consecutive runs)
+#
+# Run 1 → Stage 1 (day 0 = first detection)
+# Run 2 → Stage 2 (day >= 0, so triggers on next run after state exists)
+# Run 3 → Stage 3
+# Run 4 → Stage 4
+# Run 5 → Countdown
+# Run 6 → Stage 5
+#
+# To control which stage fires on each run, edit these between runs:
+# Start with these values, then increment after each run.
+escalation:
+  stage_2_followup_days: 0     # Stage 2 on Run 2 (set to 0 initially)
+  stage_3_new_keys_days: 0     # Stage 3 on Run 3 (bump to 0 after Run 2)
+  stage_4_warning_days: 0      # Stage 4 on Run 4
+  stage_5_disable_days: 0      # Stage 5 on Run 6
+
+# ── ALTERNATIVE: Test one stage at a time ──
+# Start with these values:
+#   stage_2_followup_days: 999
+#   stage_3_new_keys_days: 999
+#   stage_4_warning_days: 999
+#   stage_5_disable_days: 999
+#
+# Run 1 → Stage 1 fires (new violation)
+# Change stage_2_followup_days to 0, Run 2 → Stage 2 fires
+# Change stage_3_new_keys_days to 0, Run 3 → Stage 3 fires
+# Change stage_4_warning_days to 0, Run 4 → Stage 4 fires
+# Run 5 → Countdown fires (between stage 4 and 5)
+# Change stage_5_disable_days to 0, Run 6 → Stage 5 fires
+
+excluded_users:
+  - "root"
+
+tags:
+  email_tag_key: "Email"
+
+features:
+  send_individual_emails: true
+  send_summary_report: true
+  check_mfa: true
+  check_inline_policies: true
+
+reporting:
+  summary_day: "monday"    # Change to today's day name to test summary
+
+logging:
+  level: "INFO"            # Set to DEBUG for detailed stage-by-stage logs
